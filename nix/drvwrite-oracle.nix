@@ -1,6 +1,6 @@
 # The oracle for src/drvwrite_golden.vlt: the derivation that test emits,
 # instantiated by Nix on the nixpkgs this repository pins.
-# drvwrite-oracle.assay.nix evaluates it with the flake.lock's nixpkgs and checks
+# flake.nix (checks.drvwrite-oracle) evaluates it with the flake.lock's nixpkgs and checks
 # the paths that src/drvwrite_golden.vlt expects.
 {pkgs}: let
   d = derivation {

@@ -1,6 +1,9 @@
-# nix-store-core
+# id_vstore
 
-Nix store primitives for the Voltaic store tools in `rust/tools/`: store paths,
+Crate `id_vstore`, library `nix_store_core` (formerly `rust/tools/nix-store-core`
+in Industrial/nixos-dotfiles).
+
+Nix store primitives for the Voltaic store tools: store paths,
 nix32, SHA-256 forms, NAR serialisation and hashing, narinfo, signatures,
 `.drv` parsing, and read-only queries of the store database. Written in
 Voltaic 0.2.1 (`src/*.vlt`, compiled by `build.rs`), with id_effect 0.13.0
@@ -14,30 +17,15 @@ an effect wraps them in `suspend`, as vcache's `store` does.
 
 ## Using it
 
-nix-store-core is a standalone crate (own `Cargo.lock`, empty `[workspace]`).
-Take it as a path dependency:
+Take it from crates.io under the library's name, so `nix_store_core::…` paths
+stay as they are:
 
 ```toml
 [dependencies]
-nix-store-core = { path = "../nix-store-core" }
+nix-store-core = { package = "id_vstore", version = "=0.1.0" }
 ```
 
-The package's source then has to hold both crates. Root the fileset at
-`rust/tools` and point the build at your crate. `rust/tools/vcache/default.nix`
-is the reference:
-
-```nix
-src = lib.fileset.toSource {
-  root = ./..;
-  fileset = lib.fileset.unions [
-    ./Cargo.toml ./Cargo.lock ./build.rs ./src
-    ../nix-store-core/Cargo.toml ../nix-store-core/build.rs ../nix-store-core/src
-  ];
-};
-cargoRoot = "<crate>";
-buildAndTestSubdir = "<crate>";
-cargoLock.lockFile = ./Cargo.lock;
-```
+A Nix build vendors it from the consumer's `Cargo.lock` like any other crate.
 
 In Voltaic, import what you use: `import nix_store_core::storepath::{valid_base, store_base}`.
 Pin `id_effect = "=0.13.0"` if you use it too, because types from two id_effect
@@ -186,7 +174,7 @@ before it activates the toplevel.
 
 ### `drvwrite`: writing store derivations (#457)
 
-The inverse of `drv`: what libstore computes when it writes a `.drv`. It is checked byte for byte against C++ Nix in two ways. Every golden `.drv` (`tests/fixtures/drvs.json`) is written back from its parse, and its path is recomputed. A derivation emitted from scratch equals the one `drvwrite-oracle.nix` instantiates on the pinned nixpkgs, which `drvwrite-oracle.assay.nix` checks. Moved here from the #417 S1b spike.
+The inverse of `drv`: what libstore computes when it writes a `.drv`. It is checked byte for byte against C++ Nix in two ways. Every golden `.drv` (`tests/fixtures/drvs.json`) is written back from its parse, and its path is recomputed. A derivation emitted from scratch equals the one `nix/drvwrite-oracle.nix` instantiates on the pinned nixpkgs, which the flake check `drvwrite-oracle` checks. Moved here from the #417 S1b spike.
 
 | Item | Meaning |
 |---|---|
@@ -232,7 +220,7 @@ build keeps the plain API (`Cargo.lock` does not change):
 
 ```toml
 [dev-dependencies]
-nix-store-core = { path = "../nix-store-core", features = ["test-support"] }
+nix-store-core = { package = "id_vstore", version = "=0.1.0", features = ["test-support"] }
 ```
 
 | Item | Meaning |

@@ -1,0 +1,13 @@
+# Changelog
+
+## 0.1.0 - 2026-12-28
+
+First release, extracted from `rust/tools/nix-store-core` in
+Industrial/nixos-dotfiles with its history. The library keeps the name
+`nix_store_core`; take it as
+`nix-store-core = { package = "id_vstore", version = "=0.1.0" }`.
+
+- Store paths, nix32, SHA-256 forms, NAR serialisation and hashing, narinfo,
+  signatures, `.drv` parsing and writing, read-only store database queries,
+  profile generations, and the daemon worker protocol client.
+- `test-support` feature: store databases with Nix's schema for consumers' tests.

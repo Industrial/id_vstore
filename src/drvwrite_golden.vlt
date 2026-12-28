@@ -4,8 +4,8 @@
 --   written back byte for byte from its parse, and its store path recomputed;
 -- - a derivation built from scratch over a package-index entry (bash) has the
 --   path, output path and ATerm that Nix gives for the same `derivation { … }`
---   (drvwrite-oracle.nix, checked on the pinned nixpkgs by
---   drvwrite-oracle.assay.nix). Moved from the #417 S1b spike's host oracle.
+--   (nix/drvwrite-oracle.nix, checked on the pinned nixpkgs by
+--   the flake check drvwrite-oracle). Moved from the #417 S1b spike's host oracle.
 
 import std::path::Path
 

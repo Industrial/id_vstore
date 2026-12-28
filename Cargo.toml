@@ -1,16 +1,32 @@
 [package]
-name = "nix-store-core"
+name = "id_vstore"
 version = "0.1.0"
 edition = "2024"
 authors = ["Industrial <tom.wieland@gmail.com>"]
 description = "Nix store primitives in Voltaic: store paths, nix32, hashes, NAR, narinfo, signing, .drv and the store database"
 license = "MIT"
+repository = "https://github.com/Industrial/id_vstore"
+homepage = "https://github.com/Industrial/id_vstore"
+readme = "README.md"
+keywords = ["nix", "nar", "narinfo", "derivation", "voltaic"]
+categories = ["filesystem", "encoding"]
+# The crate is the Rust and Voltaic sources and the golden fixtures; the Nix and
+# devenv files are for the repository, not for crates.io.
+include = [
+  "src/**",
+  "tests/**",
+  "build.rs",
+  "Cargo.toml",
+  "Cargo.lock",
+  "README.md",
+  "LICENSE",
+  "CHANGELOG.md",
+]
 build = "build.rs"
 
-# Standalone crate: its own Cargo.lock, and no shared rust/Cargo.lock. Its
-# consumers (rust/tools/vcache and the other Voltaic store tools) take it as a
-# path dependency.
-[workspace]
+# Consumers take it from crates.io under its old name, so their source stays as
+# it is: `nix-store-core = { package = "id_vstore", version = "=0.1.0" }`. The
+# library keeps the name nix_store_core.
 
 [dependencies]
 base64 = "0.22"
