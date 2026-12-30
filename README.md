@@ -6,7 +6,7 @@ in Industrial/nixos-dotfiles).
 Nix store primitives for the Voltaic store tools: store paths,
 nix32, SHA-256 forms, NAR serialisation and hashing, narinfo, signatures,
 `.drv` parsing, and read-only queries of the store database. Written in
-Voltaic 0.2.1 (`src/*.vlt`, compiled by `build.rs`), with id_effect 0.13.0
+Voltaic 0.2.1 (`src/*.vlt`, compiled by `build.rs`), with id_effect 0.14.0
 for the one streaming face (`nar::stream`).
 
 Everything here is a plain function over values, except the reads of the
@@ -28,7 +28,7 @@ nix-store-core = { package = "id_vstore", version = "=0.1.0" }
 A Nix build vendors it from the consumer's `Cargo.lock` like any other crate.
 
 In Voltaic, import what you use: `import nix_store_core::storepath::{valid_base, store_base}`.
-Pin `id_effect = "=0.13.0"` if you use it too, because types from two id_effect
+Pin `id_effect = "=0.14.0"` if you use it too, because types from two id_effect
 versions do not unify.
 
 ## API
