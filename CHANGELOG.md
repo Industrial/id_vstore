@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.0 - 2026-12-31
+
+### Breaking
+
+- fix(deps)!: rusqlite 0.41, bundling SQLite 3.54.1 (RUSTSEC-2026-0459) (#8) (5351cd9)
+
 ## 0.2.0 - 2026-12-31
 
 ### Features
