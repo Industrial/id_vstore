@@ -34,7 +34,7 @@ bytes = "1"
 ed25519-dalek = "2"
 # One id_effect version per build (types do not unify): pinned exactly, like
 # every consumer pins it.
-id_effect = "=0.14.0"
+id_effect = "=0.13.0"
 rusqlite = { version = "0.37", features = ["bundled"] }
 sha2 = "0.10"
 # The daemon worker protocol (src/worker.vlt): async I/O over the daemon's Unix
