@@ -36,6 +36,8 @@ ed25519-dalek = "2"
 # every consumer pins it.
 id_effect = "=0.13.0"
 rusqlite = { version = "0.37", features = ["bundled"] }
+# pathinfo renders `nix path-info --json` (v1) objects.
+serde_json = "1"
 sha2 = "0.10"
 # The daemon worker protocol (src/worker.vlt): async I/O over the daemon's Unix
 # socket and over any AsyncRead + AsyncWrite (an ssh `nix-daemon --stdio` pipe).
@@ -46,9 +48,6 @@ tokio = { version = "1", features = ["io-util", "net", "sync"] }
 # Take it as a dev-dependency feature, so the consumer's build keeps the plain
 # API.
 test-support = []
-
-[dev-dependencies]
-serde_json = "1"
 
 # Voltaic as a library: build.rs compiles src/*.vlt into OUT_DIR. Pinned
 # exactly; 0.2.0 has silent miscompiles that 0.2.1 fixes. src/*.vlt is
