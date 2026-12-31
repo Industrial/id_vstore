@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.0 - 2026-12-31
+
+### Features
+
+- feat(pathinfo): nix path-info over the store database, from assay's nixstore (#6) (72e1d10)
+
 ## 0.1.2 - 2026-12-31
 
 ### Fixes and other changes
