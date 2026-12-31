@@ -38,6 +38,14 @@ pub mod db {
     include!(concat!(env!("OUT_DIR"), "/db.rs"));
 }
 
+// `nix path-info` over the store database (Industrial/assay's nixstore, moved
+// here): SRI hashes, referrers, closure sizes and the v1 JSON.
+// The allow is on the `_0` binders of the emitted `errors` Display.
+#[allow(clippy::just_underscores_and_digits)]
+pub mod pathinfo {
+    include!(concat!(env!("OUT_DIR"), "/pathinfo.rs"));
+}
+
 // Store databases with Nix's schema, for tests: this crate's, and with the
 // `test-support` feature (taken as a dev-dependency feature) a consumer's.
 #[cfg(any(test, feature = "test-support"))]

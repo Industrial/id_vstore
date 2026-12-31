@@ -5,8 +5,9 @@ in Industrial/nixos-dotfiles).
 
 Nix store primitives for the Voltaic store tools: store paths,
 nix32, SHA-256 forms, NAR serialisation and hashing, narinfo, signatures,
-`.drv` parsing, and read-only queries of the store database. Written in
-Voltaic 0.2.1 (`src/*.vlt`, compiled by `build.rs`), with id_effect 0.13.0
+`.drv` parsing, read-only queries of the store database and `nix path-info`
+over it. Written in
+Voltaic 3.1.0 (`src/*.vlt`, compiled by `build.rs`), with id_effect 0.13.0
 for the one streaming face (`nar::stream`).
 
 Everything here is a plain function over values, except the reads of the
@@ -211,6 +212,32 @@ them.
 | `full_path_info : &Connection -> &str -> rusqlite::Result<Option<worker::PathInfo>>` | the two together: what the daemon's QueryPathInfo answers, registration time and `ultimate` included |
 
 None means "not a valid path". GC roots and the `DerivationOutputs` walk stay in vgc.
+
+### `pathinfo`: `nix path-info` over the store database
+
+What Industrial/assay's `nixstore` crate answered, moved here (nixstore is
+retired): a valid path's row in the path-info JSON v1 shape, with its referrers
+and closure size on request. The row is reported as stored: an empty deriver
+stays empty, signatures keep their stored order, `ultimate` is any non-zero
+value and a NULL narSize is 0. (`db::to_path_info` is the libstore reading
+instead.) Blocking reads, like `db`; a tool that wants effects puts its own
+capability in front of `query`, as id_vnixq does.
+
+| Item | Meaning |
+|---|---|
+| `DEFAULT_STORE_ROOT : &str` | `/nix` |
+| `store_db : &Path -> PathBuf` | `{store_root}/var/nix/db/db.sqlite` |
+| `open_store : &Path -> Result<Connection, PathInfoError>` | that database, read-only. A missing file is `DbMissing`, never a new empty database |
+| `PathInfoError` | `DbMissing(String)`, `Sqlite(rusqlite::Error)`, `InvalidHash(String)`; Display is nixstore's wording |
+| `Query { referrers: bool, closure_size: bool }` | which costlier fields to compute (`Default`: neither) |
+| `Info { path, nar_hash, nar_size: u64, deriver, registration_time: i64, ultimate: bool, signatures, ca, references, referrers, closure_size }` | one path's metadata; `nar_hash` in SRI form |
+| `query : &Connection -> &str -> Query -> Result<Option<Info>, PathInfoError>` | one path; None when it is not valid |
+| `referrers : &Connection -> &str -> rusqlite::Result<Option<Vec<String>>>` | the paths that reference it, sorted (`nix-store -q --referrers`) |
+| `closure_size : &Connection -> &str -> rusqlite::Result<Option<u64>>` | the closure's total NAR size, the path included (`nix path-info -S`) |
+| `sri : &str -> Option<String>` | `algo:base16` (bare base-16 is SHA-256) as `algo-base64` |
+| `to_json : &Info -> serde_json::Value` | the v1 object: `narHash`, `narSize`, `references`, `registrationTime`, `ultimate`, `deriver` (null when unknown), and `signatures`, `ca`, `referrers`, `closureSize` when set |
+| `to_json_all : &[Info] -> serde_json::Value` | several, keyed by path, as `nix path-info --json` prints them |
+| `human_bytes : u64 -> String` | `500B`, `2.00KiB` … `TiB`, as `nix path-info -h` prints sizes |
 
 ### `testdb`: store databases for tests (`test-support` feature)
 

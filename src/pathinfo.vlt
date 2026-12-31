@@ -1,0 +1,330 @@
+-- `nix path-info` over the store database, read-only: a valid path's row in
+-- Nix's path-info JSON v1 shape (SRI narHash, full paths), optionally with
+-- its referrers and its closure size. Moved from Industrial/assay's
+-- `nixstore` crate, which this module replaces; its semantics are kept: the
+-- row as stored (an empty deriver stays empty, signatures keep their order),
+-- `ultimate` is any non-zero value, a NULL narSize is 0.
+--
+-- Blocking reads over a `Connection`, like `db`. A tool that wants them as
+-- effects puts its own capability in front of `query`.
+
+import std::path::{Path, PathBuf}
+
+import base64::Engine
+import base64::engine::general_purpose::STANDARD
+import rusqlite::Connection
+import serde_json::{Map, Value}
+
+import crate::db::{Registration, closure_members, registration}
+import crate::nixbase32::decode_hex
+
+-- The store root used when none is given; its database is under `var/nix/db`.
+pub const DEFAULT_STORE_ROOT : &str = "/nix"
+
+const REFERRERS : &str = "SELECT v.path FROM Refs r JOIN ValidPaths v ON v.id = r.referrer WHERE r.reference = ?1 ORDER BY v.path"
+
+-- Why a path-info read failed. A path that is not valid is not a failure:
+-- `query` answers None for it.
+pub errors PathInfoError
+  DbMissing String                "database not found at {0} (point the store root at a Nix store, e.g. --store /nix)"
+  from rusqlite::Error as Sqlite  "sqlite error: {0}"
+  InvalidHash String              "invalid hash in database: {0}"
+
+-- Which of the costlier fields a query computes.
+@derive Debug Clone Copy Default PartialEq Eq
+pub data Query
+  -- | Also read the paths that reference this one.
+  pub referrers bool
+  -- | Also sum the NAR sizes of the closure.
+  pub closure_size bool
+
+-- A valid path's metadata, as `nix path-info --json` (v1) reports it.
+@derive Debug Clone PartialEq Eq
+pub data Info
+  -- | The store path, `/nix/store/<hash>-<name>`.
+  pub path String
+  -- | The NAR hash in SRI form, `sha256-<base64>`.
+  pub nar_hash String
+  -- | The NAR's size in bytes; 0 when the database has none.
+  pub nar_size u64
+  -- | The `.drv` that produced the path, as stored.
+  pub deriver (Option String)
+  -- | When the path was registered, in Unix seconds.
+  pub registration_time i64
+  -- | Whether the path was built locally (trusted without signatures).
+  pub ultimate bool
+  -- | The signatures (`key-name:base64`), in stored order.
+  pub signatures (Vec String)
+  -- | The content-address assertion, as stored.
+  pub ca (Option String)
+  -- | The paths this one references, sorted.
+  pub references (Vec String)
+  -- | The paths that reference this one, sorted, when the query asked for them.
+  pub referrers (Option (Vec String))
+  -- | The closure's total NAR size in bytes, when the query asked for it.
+  pub closure_size (Option u64)
+
+-- `{store_root}/var/nix/db/db.sqlite`.
+pub store_db : &Path -> PathBuf
+store_db store_root = store_root.join "var/nix/db/db.sqlite"
+
+-- The database of the store at `store_root`, opened read-only. A missing file
+-- is DbMissing, not an empty database: a read-only open never creates one.
+pub open_store : &Path -> Result Connection PathInfoError
+open_store store_root =
+  db = store_db store_root
+  | !db.is_file () = Err $ PathInfoError::DbMissing $ db.display ().to_string ()
+  | _              = Ok $ (crate::db::open $ &db.to_string_lossy ())?
+
+-- `ValidPaths.hash` (`algo:base16`, or bare base-16 for SHA-256) in SRI form
+-- (`algo-base64`); None when the digest is not base-16 or is empty.
+pub sri : &str -> Option String
+sri db_hash =
+  (algo, digest) = (db_hash.split_once ':').unwrap_or ("sha256", db_hash)
+  bytes          = (decode_hex digest)?
+  | bytes.is_empty () = None
+  | _                 = Some "{algo}-{STANDARD.encode bytes}"
+
+-- The paths whose references include the path with ValidPaths id `id`, sorted.
+referrers_of_id : &Connection -> i64 -> rusqlite::Result (Vec String)
+referrers_of_id conn id =
+  mut stmt = (conn.prepare_cached REFERRERS)?
+  mut rows = (stmt.query ([id]))?
+  mut out  = Vec::new () : Vec String
+  loop
+    Some row = rows.next ()? else break
+    out.push (row.get 0)?
+  Ok out
+
+-- A valid path's referrers (`nix-store -q --referrers`), sorted; None when the
+-- path is not valid.
+pub referrers : &Connection -> &str -> rusqlite::Result (Option (Vec String))
+referrers conn path =
+  | (registration conn path)? is Some r =
+    refs = (referrers_of_id conn r.id)?
+    Ok $ Some refs
+  | _                                   = Ok None
+
+-- The total NAR size of a valid path's closure, the path included (`nix
+-- path-info -S`); None when the path is not valid.
+pub closure_size : &Connection -> &str -> rusqlite::Result (Option u64)
+closure_size conn path =
+  members = (closure_members conn path)?
+  | members.is_empty () = Ok None
+  | _                   =
+    total = (members.iter ().map (\m -> m.2)).sum () : u64
+    Ok $ Some total
+
+-- A registration and the extras a query asked for, as an Info.
+info_of : &Connection -> Registration -> Query -> Result Info PathInfoError
+info_of conn r q =
+  nar_hash   = ((sri $ &r.hash).ok_or (PathInfoError::InvalidHash $ r.hash.clone ()))?
+  referrers  = ((q.referrers.then_some r.id).map (\id -> referrers_of_id conn id)).transpose ()?
+  closure    = ((q.closure_size.then_some (&r.path)).map (\p -> closure_size conn p)).transpose ()?
+  signatures = (r.sigs.clone ().unwrap_or_default ().split_whitespace ().map (\s -> s.to_string ())).collect () : Vec String
+  Ok $ Info {
+    path = r.path,
+    nar_hash,
+    nar_size = (u64::try_from $ r.nar_size.unwrap_or 0).unwrap_or 0,
+    deriver = r.deriver,
+    registration_time = r.registration_time,
+    ultimate = r.ultimate.unwrap_or 0 != 0,
+    signatures,
+    ca = r.ca,
+    references = r.references,
+    referrers,
+    closure_size = closure.flatten (),
+  }
+
+-- The path-info of one store path; None when it is not valid.
+pub query : &Connection -> &str -> Query -> Result (Option Info) PathInfoError
+query conn path q =
+  | (registration conn path)? is Some r =
+    info = (info_of conn r q)?
+    Ok $ Some info
+  | _                                   = Ok None
+
+-- One Info as Nix's path-info JSON v1 object (the path itself is the key it
+-- goes under, see `to_json_all`). `deriver` is always present, null when
+-- unknown; the optional fields only when set.
+pub to_json : &Info -> Value
+to_json info =
+  mut m = Map::new ()
+  m.insert ("narHash".to_string ()) (Value::from $ info.nar_hash.clone ())
+  m.insert ("narSize".to_string ()) (Value::from info.nar_size)
+  m.insert ("references".to_string ()) (Value::from $ info.references.clone ())
+  m.insert ("registrationTime".to_string ()) (Value::from info.registration_time)
+  m.insert ("ultimate".to_string ()) (Value::from info.ultimate)
+  m.insert ("deriver".to_string ()) ((info.deriver.clone ().map Value::from).unwrap_or Value::Null)
+  optional = [("signatures", (!info.signatures.is_empty ()).then_some (Value::from $ info.signatures.clone ())), ("ca", info.ca.clone ().map Value::from), ("referrers", info.referrers.clone ().map Value::from), ("closureSize", info.closure_size.map Value::from)]
+  m.extend (optional.into_iter ().filter_map (\kv -> kv.1.map (\v -> (kv.0.to_string (), v))))
+  Value::Object m
+
+-- Several Infos as `nix path-info --json` prints them: one object keyed by path.
+pub to_json_all : &[Info] -> Value
+to_json_all infos =
+  mut out = Map::new ()
+  mut it = infos.iter ()
+  loop
+    Some info = it.next () else break
+    out.insert (info.path.clone ()) (to_json info)
+  Value::Object out
+
+const UNITS : [&str; 5] = ["B", "KiB", "MiB", "GiB", "TiB"]
+
+scaled : f64 -> usize -> (f64, usize)
+scaled v i
+  | v >= 1024.0 && i + 1 < UNITS.len () = scaled (v / 1024.0) $ i + 1
+  | _                                   = (v, i)
+
+-- A byte count as `nix path-info -h` prints it: `500B`, `2.00KiB`, up to TiB.
+pub human_bytes : u64 -> String
+human_bytes n
+  | n < 1024 = "{n}B"
+  | _        =
+    (v, i) = scaled (n as f64) 0
+    unit   = UNITS[i]
+    "{v | .2}{unit}"
+
+@cfg test
+import crate::testdb::schema_db
+
+@cfg test
+const A : &str = "/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-a"
+
+@cfg test
+const B : &str = "/nix/store/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-b"
+
+@cfg test
+const C : &str = "/nix/store/cccccccccccccccccccccccccccccccc-c"
+
+-- nixstore's fixture: A -> {B, C}, B -> {C}, C -> {C}; A is ultimate, B is
+-- signed twice, C has a NULL ultimate and one signature.
+@cfg test
+fixture : Connection
+fixture =
+  conn = schema_db ":memory:"
+  a    = "sha256:{"11".repeat 32}"
+  b    = "sha256:{"22".repeat 32}"
+  c    = "sha256:{"33".repeat 32}"
+  rows = "INSERT INTO ValidPaths (path, hash, registrationTime, narSize, ultimate) VALUES ('{A}', '{a}', 1000, 100, 1); INSERT INTO ValidPaths (path, hash, registrationTime, narSize, ultimate, sigs) VALUES ('{B}', '{b}', 1001, 200, 0, 'k:x  k:y'); INSERT INTO ValidPaths (path, hash, registrationTime, narSize, sigs) VALUES ('{C}', '{c}', 1002, 50, 'sig1'); INSERT INTO Refs SELECT a.id, b.id FROM ValidPaths a, ValidPaths b WHERE (a.path = '{A}' AND b.path IN ('{B}', '{C}')) OR (a.path = '{B}' AND b.path = '{C}') OR (a.path = '{C}' AND b.path = '{C}');"
+  (conn.execute_batch (&rows)).expect "the rows"
+  conn
+
+@cfg test
+all : Query
+all = Query {
+  referrers = true,
+  closure_size = true,
+}
+
+@cfg test
+valid : &Connection -> &str -> Query -> Info
+valid conn path q = ((query conn path q).expect "a read").expect "a valid path"
+
+test "a plain query reads the row, its references and nothing costlier"
+  conn = fixture ()
+  a    = valid (&conn) A $ Query::default ()
+  assert_eq! \-> a.path \-> A.to_string ()
+  assert_eq! \-> a.nar_hash \-> "sha256-ERERERERERERERERERERERERERERERERERERERERERE=".to_string ()
+  assert_eq! \-> (a.nar_size, a.registration_time, a.ultimate) \-> (100, 1000, true)
+  assert_eq! \-> a.references \-> [B.to_string (), C.to_string ()].to_vec ()
+  assert_eq! \-> (a.referrers, a.closure_size, a.deriver, a.ca) \-> (None, None, None, None)
+  assert! \-> a.signatures.is_empty ()
+
+test "a path that is not valid is None, not a failure"
+  conn = fixture ()
+  assert! \-> ((query (&conn) "/nix/store/missing" $ all ()).expect "a read").is_none ()
+  assert_eq! \-> (referrers (&conn) "/nix/store/missing").expect "a read" \-> None
+  assert_eq! \-> (closure_size (&conn) "/nix/store/missing").expect "a read" \-> None
+
+test "referrers and the closure size, a self-reference counted once"
+  conn = fixture ()
+  c    = valid (&conn) C $ all ()
+  assert_eq! \-> c.referrers \-> Some $ [A.to_string (), B.to_string (), C.to_string ()].to_vec ()
+  assert_eq! \-> c.closure_size \-> Some 50
+  assert_eq! \-> c.signatures \-> ["sig1".to_string ()].to_vec ()
+  assert! \-> !c.ultimate
+  a = valid (&conn) A $ all ()
+  assert_eq! \-> a.referrers \-> Some $ Vec::new ()
+  assert_eq! \-> a.closure_size \-> Some 350
+  assert_eq! \-> (referrers (&conn) B).expect "a read" \-> Some $ [A.to_string ()].to_vec ()
+
+test "signatures split on whitespace, in stored order"
+  conn = fixture ()
+  b    = valid (&conn) B $ Query::default ()
+  assert_eq! \-> b.signatures \-> ["k:x".to_string (), "k:y".to_string ()].to_vec ()
+  assert! \-> !b.ultimate
+
+test "the JSON is nixstore's golden for A, and for C with its signature"
+  conn = fixture ()
+  a    = to_json $ &valid (&conn) A (all ())
+  assert_eq! \-> a.as_object ().map (\o -> o.len ()) \-> Some 8
+  assert_eq! \-> a["narHash"] \-> Value::from "sha256-ERERERERERERERERERERERERERERERERERERERERERE="
+  assert_eq! \-> (a["narSize"].clone (), a["registrationTime"].clone (), a["closureSize"].clone ()) \-> (Value::from 100, Value::from 1000, Value::from 350)
+  assert_eq! \-> (a["ultimate"].clone (), a["deriver"].clone ()) \-> (Value::from true, Value::Null)
+  assert_eq! \-> a["references"] \-> Value::from $ [B, C].to_vec ()
+  assert_eq! \-> a["referrers"] \-> Value::Array $ Vec::new ()
+  c = to_json $ &valid (&conn) C (all ())
+  assert_eq! \-> c.as_object ().map (\o -> o.len ()) \-> Some 9
+  assert_eq! \-> c["narHash"] \-> Value::from "sha256-MzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzM="
+  assert_eq! \-> c["signatures"] \-> Value::from $ ["sig1"].to_vec ()
+  assert_eq! \-> c["referrers"] \-> Value::from $ [A, B, C].to_vec ()
+  assert_eq! \-> (c["ultimate"].clone (), c["closureSize"].clone ()) \-> (Value::from false, Value::from 50)
+
+test "a deriver and a content address are reported as stored"
+  conn = schema_db ":memory:"
+  (conn.execute_batch "INSERT INTO ValidPaths (path, hash, registrationTime, deriver, ca) VALUES ('/nix/store/x', 'sha256:00', 5, '/nix/store/d.drv', 'fixed:r:sha256:00');").expect "a row"
+  x = valid (&conn) "/nix/store/x" $ Query::default ()
+  assert_eq! \-> x.nar_size \-> 0
+  v = to_json $ &x
+  assert_eq! \-> v["deriver"] \-> Value::from "/nix/store/d.drv"
+  assert_eq! \-> v["ca"] \-> Value::from "fixed:r:sha256:00"
+  assert_eq! \-> v["references"] \-> Value::Array $ Vec::new ()
+
+test "the report is keyed by path"
+  conn  = fixture ()
+  infos = [valid (&conn) A (Query::default ()), valid (&conn) C $ Query::default ()].to_vec ()
+  v     = to_json_all $ &infos
+  assert_eq! \-> v.as_object ().map (\o -> o.len ()) \-> Some 2
+  assert_eq! \-> v[C]["narSize"] \-> Value::from 50
+
+test "a hash that is not base-16 is InvalidHash"
+  conn = schema_db ":memory:"
+  (conn.execute_batch "INSERT INTO ValidPaths (path, hash, registrationTime) VALUES ('/nix/store/x', 'sha256:zz', 0), ('/nix/store/y', 'sha256:', 0);").expect "rows"
+  x = query (&conn) "/nix/store/x" $ Query::default ()
+  assert_eq! \-> x.err ().map (\e -> e.to_string ()) \-> Some $ "invalid hash in database: sha256:zz".to_string ()
+  y = query (&conn) "/nix/store/y" $ Query::default ()
+  assert_eq! \-> y.err ().map (\e -> e.to_string ()) \-> Some $ "invalid hash in database: sha256:".to_string ()
+
+test "SRI keeps the algorithm, and a bare digest is SHA-256"
+  assert_eq! \-> sri "sha512:00ff" \-> Some $ "sha512-AP8=".to_string ()
+  assert_eq! \-> sri "00ff" \-> Some $ "sha256-AP8=".to_string ()
+  assert_eq! \-> sri "sha256:0" \-> None
+
+test "the store database is under var/nix/db, and a missing one is DbMissing"
+  assert_eq! \-> store_db $ Path::new "/nix" \-> PathBuf::from "/nix/var/nix/db/db.sqlite"
+  missing = open_store $ Path::new "/nonexistent"
+  assert_eq! \-> missing.err ().map (\e -> e.to_string ()) \-> Some $ "database not found at /nonexistent/var/nix/db/db.sqlite (point the store root at a Nix store, e.g. --store /nix)".to_string ()
+
+test "a store database on disk opens read-only"
+  root = (std::env::temp_dir ()).join "id_vstore-pathinfo-{std::process::id ()}"
+  dir  = root.join "var/nix/db"
+  (std::fs::create_dir_all $ &dir).expect "a temp dir"
+  file = (dir.join "db.sqlite").to_string_lossy ().into_owned ()
+  drop $ schema_db $ &file
+  conn = (open_store $ &root).expect "an open database"
+  assert! \-> (conn.execute_batch "INSERT INTO ValidPaths (path, hash, registrationTime) VALUES ('/nix/store/x', 'h', 0);").is_err ()
+  drop conn
+  (std::fs::remove_dir_all $ &root).expect "cleanup"
+
+test "sizes as nix -h prints them"
+  assert_eq! \-> human_bytes 500 \-> "500B".to_string ()
+  assert_eq! \-> human_bytes 2048 \-> "2.00KiB".to_string ()
+  assert_eq! \-> human_bytes 1572864 \-> "1.50MiB".to_string ()
+  assert_eq! \-> human_bytes $ 5 * 1024 * 1024 * 1024 * 1024 * 1024 \-> "5120.00TiB".to_string ()
+
+test "a database without Nix's schema is a sqlite error"
+  conn = (Connection::open_in_memory ()).expect "an empty database"
+  got  = query (&conn) "/nix/store/x" $ Query::default ()
+  assert_eq! \-> got.err ().map (\e -> e.to_string ()) \-> Some $ "sqlite error: no such table: ValidPaths".to_string ()
