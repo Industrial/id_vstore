@@ -34,7 +34,7 @@ bytes = "1"
 ed25519-dalek = "2"
 # One id_effect version per build (types do not unify): pinned exactly, like
 # every consumer pins it.
-id_effect = "=0.13.0"
+id_effect = "=0.15.0"
 # 0.41 bundles SQLite 3.54.1 (RUSTSEC-2026-0459); `fallible_uint` keeps the u64 reads (narSize).
 rusqlite = { version = "0.41", features = ["bundled", "fallible_uint"] }
 # pathinfo renders `nix path-info --json` (v1) objects.
