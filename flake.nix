@@ -58,7 +58,7 @@
             pname = manifest.package.name;
             inherit (manifest.package) version;
             vendorsFromCargoLock = true;
-            idEffect = "=0.13.0";
+            idEffect = "=0.15.0";
             voltaic = "=3.1.0";
             fixtures = [true true true];
             noMainProgram = true;
