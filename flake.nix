@@ -59,7 +59,7 @@
             inherit (manifest.package) version;
             vendorsFromCargoLock = true;
             idEffect = "=0.15.0";
-            voltaic = "=3.1.0";
+            voltaic = "=3.2.0";
             fixtures = [true true true];
             noMainProgram = true;
             linuxOnly = true;
