@@ -7,7 +7,7 @@ Nix store primitives for the Voltaic store tools: store paths,
 nix32, SHA-256 forms, NAR serialisation and hashing, narinfo, signatures,
 `.drv` parsing, read-only queries of the store database and `nix path-info`
 over it. Written in
-Voltaic 3.1.0 (`src/*.vlt`, compiled by `build.rs`), with id_effect 0.15.0
+Voltaic 3.2.0 (`src/*.vlt`, compiled by `build.rs`), with id_effect 0.15.0
 for the one streaming face (`nar::stream`).
 
 Everything here is a plain function over values, except the reads of the
