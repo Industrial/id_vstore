@@ -1,6 +1,6 @@
 [package]
 name = "id_vstore"
-version = "0.3.1"
+version = "0.3.2"
 edition = "2024"
 authors = ["Industrial <tom.wieland@gmail.com>"]
 description = "Nix store primitives in Voltaic: store paths, nix32, hashes, NAR, narinfo, signing, .drv and the store database"
